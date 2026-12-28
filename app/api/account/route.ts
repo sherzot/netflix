@@ -1,70 +1,55 @@
-"use client"
-
+import { getToken } from "next-auth/jwt";
+import { NextRequest, NextResponse } from "next/server";
+import { hash } from "bcryptjs";
 import { connectDatabase } from "@/lib/mongoose";
-import { NextResponse } from "next/server";
+import { createAccountSchema } from "@/lib/validation";
 import Account from "@/database/account";
-import {hash} from "bcryptjs"
 
 export const dynamic = "force-dynamic";
 
-// Create a new account
-export async function POST(req: Request){
-    try{
-        await connectDatabase();
-
-        const {name, pin, uid}  = await req.json();
-
-
-        const isExist = await Account.findOne({name});
-        const allAccounts = await Account.find({uid})
-
-
-        if(isExist){
-            return NextResponse.json({success: false, message: "You already have an account"});
-        }
-        if(allAccounts && allAccounts.length === 4){
-            return NextResponse.json({success: true, message: "You can only have 4 accounts"});
-        }
-
-        const hashPin = await hash(pin, 4);
-
-        const account = await Account.create({name,pin: hashPin, uid});
-
-        return NextResponse.json({success: true, data: account})
-    }
-    catch (e) {
-        return NextResponse.json({success: false, message: "Something went wrong"})
-    }
+function error(message: string, status: number) {
+  return NextResponse.json({ success: false, message }, { status });
 }
 
-// Get all accounts
-export async function GET(req: Request){
-    try{
-        await connectDatabase();
-
-        const {searchParams} = new URL(req.url);
-        const uid = searchParams.get('uid');
-        const accounts = await Account.find({uid});
-        if(!uid){
-            return NextResponse.json({success: false, message: "Account id is nandatory"});
-        }
-        return NextResponse.json({success: true, data: accounts});
-    }catch (e) {
-        return NextResponse.json({success: false, message: "Something went wrong"})
-    }
+async function owner(req: NextRequest) {
+  const secret = process.env.SECRET_KEY;
+  if (!secret) return null;
+  const token = await getToken({ req, secret });
+  return token?.sub;
 }
-// Delete an account
-export async function DELETE(req: Request){
-    try{
-        await connectDatabase();
-        const {searchParams} = new URL(req.url);
-        const id = searchParams.get("id");
-        if(!id){
-            return NextResponse.json({success: false, message: "Account id is nandatory"})
-        }
-        await Account.findByIdAndDelete(id);
-        return NextResponse.json({success: true, message: "Account deleted successfully"})
-    }catch (e) {
-        return NextResponse.json({success: false, message: "Something went wrong"})
-    }
+
+export async function POST(req: NextRequest) {
+  const uid = await owner(req);
+  if (!uid) return error("Unauthorized", 401);
+  const input = createAccountSchema.safeParse(await req.json().catch(() => null));
+  if (!input.success) return error("Invalid profile", 400);
+  const { name, pin } = input.data;
+  await connectDatabase();
+  if (await Account.exists({ uid, name })) {
+    return NextResponse.json({ success: false, message: "You already have an account" });
+  }
+  if ((await Account.countDocuments({ uid })) >= 4) {
+    return NextResponse.json({ success: false, message: "You can only have 4 accounts" });
+  }
+  const account = await Account.create({ name, pin: await hash(pin, 10), uid });
+  return NextResponse.json({ success: true, data: { _id: account._id, uid, name } });
+}
+
+export async function GET(req: NextRequest) {
+  const uid = await owner(req);
+  if (!uid) return error("Unauthorized", 401);
+  await connectDatabase();
+  const accounts = await Account.find({ uid }).select("_id uid name");
+  return NextResponse.json({ success: true, data: accounts });
+}
+
+export async function DELETE(req: NextRequest) {
+  const uid = await owner(req);
+  if (!uid) return error("Unauthorized", 401);
+  const id = req.nextUrl.searchParams.get("id");
+  if (!id || !/^[a-f0-9]{24}$/i.test(id)) return error("Invalid account id", 400);
+  await connectDatabase();
+  const account = await Account.findOneAndDelete({ _id: id, uid });
+  if (!account) return error("Profile not found", 404);
+  return NextResponse.json({ success: true, message: "Account deleted successfully" });
 }

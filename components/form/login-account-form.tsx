@@ -5,14 +5,15 @@ import { Loader2 } from 'lucide-react';
 import * as React from 'react';
 import PinInput from 'react-pin-input';
 
-const LoginAccountForm = () =>{
+import type { AccountProps } from "@/types";
+
+const LoginAccountForm = ({ currentAccount }: { currentAccount: AccountProps | null }) => {
   const [error, setError] = React.useState(false);
   const [pin, setPin] = React.useState("");
   const [isLoading, setIsLoading] = React.useState(false);
 
   const onSubmit = (value: string) =>{
     setIsLoading(true);
-    console.log(value);
     
   }
 
@@ -27,7 +28,7 @@ const LoginAccountForm = () =>{
           </h2>
         ) : (
           <h2 className="text-white text-center font-bold text-[20px]">
-            Enter your PIN to access this profile
+            Enter your PIN to access {currentAccount?.name || "this profile"}
           </h2>
         )}
 
